@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Ridgeline Courier — an alpine air-mail run</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a141e; }
+  body { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; color: #dff3ff; }
+  #game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  .hidden { display: none !important; }
+
+  /* --- HUD: lit instruments over the 3D view --- */
+  #hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  .panel {
+    background: rgba(8, 18, 28, 0.55);
+    border: 1px solid rgba(140, 220, 255, 0.35);
+    border-radius: 6px;
+    padding: 8px 12px;
+    text-shadow: 0 0 8px rgba(90, 200, 255, 0.8);
+  }
+  .label { font-size: 10px; letter-spacing: 2px; color: #9fd8ff; }
+  .big { font-size: 30px; font-weight: bold; color: #eaf7ff; line-height: 1.05; }
+  .unit { font-size: 11px; color: #9fd8ff; }
+  #hud-left { position: absolute; top: 14px; left: 14px; display: flex; gap: 10px; }
+  #hud-left .panel { min-width: 108px; }
+  #hud-compass { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); border-radius: 6px; border: 1px solid rgba(140, 220, 255, 0.35); }
+  #hud-right { position: absolute; top: 14px; right: 14px; text-align: right; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  #hud-right .panel { min-width: 170px; }
+  .bar { height: 10px; background: rgba(255,255,255,0.12); border-radius: 5px; overflow: hidden; margin-top: 4px; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, #2fae6e, #7be495); border-radius: 5px; }
+  #hud-fuel-fill.low { background: linear-gradient(90deg, #d23c2e, #ff7a5c); }
+  #hud-throttle-fill { background: linear-gradient(90deg, #2f7fd2, #7cc4ff); }
+  #hud-horizon { position: absolute; left: 14px; bottom: 14px; border-radius: 50%; border: 1px solid rgba(140, 220, 255, 0.35); }
+  #hud-ring-arrow { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -130%); }
+  #hud-warning {
+    position: absolute; top: 76px; left: 50%; transform: translateX(-50%);
+    font-size: 20px; font-weight: bold; letter-spacing: 3px; color: #ff5a4e;
+    text-shadow: 0 0 12px rgba(255, 60, 40, 0.9); display: none;
+  }
+  #hud-warning.show { display: block; animation: blink 0.5s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  #hud-message {
+    position: absolute; bottom: 190px; left: 50%; transform: translateX(-50%);
+    font-size: 19px; font-weight: bold; letter-spacing: 2px; color: #ffb02e;
+    text-shadow: 0 0 12px rgba(255, 176, 46, 0.9); white-space: nowrap;
+  }
+  #hud-controls {
+    position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; letter-spacing: 1px; color: rgba(223, 243, 255, 0.75);
+    text-shadow: 0 0 6px rgba(90, 200, 255, 0.6); white-space: nowrap;
+  }
+  #hud-cockpit {
+    position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+    width: 1000px; height: 150px; display: none; z-index: 6;
+  }
+
+  /* --- Full-screen overlays --- */
+  .overlay {
+    position: absolute; inset: 0; z-index: 10; display: flex;
+    align-items: center; justify-content: center; text-align: center;
+    background: linear-gradient(180deg, rgba(6, 14, 22, 0.25) 0%, rgba(6, 14, 22, 0.72) 100%);
+  }
+  .card {
+    max-width: 640px; padding: 34px 44px; border-radius: 10px;
+    background: rgba(8, 18, 28, 0.82); border: 1px solid rgba(140, 220, 255, 0.4);
+    box-shadow: 0 0 60px rgba(40, 140, 220, 0.25);
+  }
+  h1 { font-size: 42px; letter-spacing: 6px; color: #ffb02e; text-shadow: 0 0 18px rgba(255, 176, 46, 0.7); }
+  h2 { font-size: 26px; letter-spacing: 4px; color: #ffb02e; text-shadow: 0 0 14px rgba(255, 176, 46, 0.7); }
+  .tagline { margin: 10px 0 18px; font-size: 15px; color: #bfe9ff; line-height: 1.5; }
+  .controls-grid { text-align: left; font-size: 13px; color: #dff3ff; margin: 0 auto 20px; display: inline-block; }
+  .crow { display: flex; gap: 18px; line-height: 1.9; }
+  .crow .key { width: 110px; flex: none; text-align: right; color: #ffb02e; font-weight: bold; }
+  button {
+    font: inherit; font-size: 17px; font-weight: bold; letter-spacing: 2px;
+    color: #0a141e; background: #ffb02e; border: none; border-radius: 6px;
+    padding: 13px 34px; cursor: pointer; box-shadow: 0 0 22px rgba(255, 176, 46, 0.55);
+  }
+  button:hover { background: #ffc95e; }
+  button.ghost { background: transparent; color: #bfe9ff; border: 1px solid rgba(140, 220, 255, 0.6); box-shadow: none; margin-left: 12px; }
+  #end-stats { margin: 16px 0 22px; font-size: 15px; color: #bfe9ff; }
+  #end-body { margin-top: 12px; font-size: 14px; line-height: 1.6; color: #dff3ff; }
+  .fine { margin-top: 18px; font-size: 11px; color: rgba(191, 233, 255, 0.6); }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="hud-left">
+    <div class="panel"><div class="label">SPEED</div><div><span class="big" id="hud-speed">0</span> <span class="unit">KT</span></div></div>
+    <div class="panel"><div class="label">ALTITUDE</div><div><span class="big" id="hud-alt">0</span> <span class="unit">FT</span></div><div class="label" id="hud-agl">AGL 0 FT</div></div>
+    <div class="panel"><div class="label">VERT SPEED</div><div><span class="big" id="hud-vs">+0</span> <span class="unit">FPM</span></div></div>
+  </div>
+  <canvas id="hud-compass" width="400" height="44"></canvas>
+  <div id="hud-right">
+    <div class="panel"><div class="label">SCORE <span class="big" id="hud-score" style="font-size:22px">0</span></div><div class="label" id="hud-rings">RINGS 0/10</div><div class="label" id="hud-time">0:00</div></div>
+    <div class="panel"><div class="label" id="hud-throttle-text">THR 0%</div><div class="bar"><div id="hud-throttle-fill" style="width:0%"></div></div></div>
+    <div class="panel"><div class="label" id="hud-fuel-text">FUEL 100%</div><div class="bar"><div id="hud-fuel-fill" style="width:100%"></div></div></div>
+  </div>
+  <canvas id="hud-horizon" width="160" height="160"></canvas>
+  <canvas id="hud-ring-arrow" width="140" height="110"></canvas>
+  <div id="hud-warning"></div>
+  <div id="hud-message"></div>
+  <div id="hud-controls">↑↓ PITCH &nbsp;·&nbsp; ←→ BANK &nbsp;·&nbsp; W/S THROTTLE &nbsp;·&nbsp; SPACE BRAKE &nbsp;·&nbsp; DRAG MOUSE TO STEER &nbsp;·&nbsp; C CAMERA &nbsp;·&nbsp; A AUTOPILOT &nbsp;·&nbsp; P PAUSE &nbsp;·&nbsp; H HELP</div>
+  <canvas id="hud-cockpit" width="1000" height="150"></canvas>
+</div>
+
+<div id="title-screen" class="overlay">
+  <div class="card">
+    <h1>RIDGELINE COURIER</h1>
+    <p class="tagline">An alpine air-mail run. Ten glowing rings over the valley, the lake
+    and the mountain pass — then wheels down on the runway at Ridgeline Field.
+    One tank of fuel. No second chances.</p>
+    <div class="controls-grid">
+      <div class="crow"><span class="key">↑ / ↓</span><span>pitch the nose up and down</span></div>
+      <div class="crow"><span class="key">← / →</span><span>bank to turn (or drag the mouse)</span></div>
+      <div class="crow"><span class="key">W / S</span><span>throttle up and down (mouse wheel too)</span></div>
+      <div class="crow"><span class="key">SPACE</span><span>airbrake</span></div>
+      <div class="crow"><span class="key">C</span><span>chase / cockpit camera</span></div>
+      <div class="crow"><span class="key">A · P · M · R</span><span>autopilot · pause · sound · restart</span></div>
+    </div>
+    <div>
+      <button id="start-button">TAKE OFF</button>
+      <button id="help-button" class="ghost">HOW TO FLY</button>
+    </div>
+    <p class="fine">Plays offline in a desktop browser · keyboard + mouse · no network needed</p>
+  </div>
+</div>
+
+<div id="end-screen" class="overlay hidden">
+  <div class="card">
+    <h2 id="end-title">MISSION COMPLETE</h2>
+    <p id="end-body"></p>
+    <p id="end-stats"></p>
+    <button id="restart-button">FLY AGAIN</button>
+    <p class="fine">Press Enter or R to fly again</p>
+  </div>
+</div>
+
+<div id="pause-screen" class="overlay hidden">
+  <div class="card">
+    <h2>PAUSED</h2>
+    <p class="tagline">The courier waits. The mountains are patient.</p>
+    <p class="fine">Press P or Enter to keep flying · R to restart</p>
+  </div>
+</div>
+
+<div id="help-screen" class="overlay hidden">
+  <div class="card">
+    <h2>HOW TO FLY</h2>
+    <p class="tagline" style="text-align:left">
+      Fly through the amber ring, then the next one. Rings pay 500 points each,
+      plus a time bonus. Watch the fuel gauge: full throttle drinks fast, and
+      an empty tank means gliding. Below 55 knots the wing stalls and the nose
+      drops — keep the speed up in the turns.<br><br>
+      When the tenth ring is behind you, line up on the runway and land gently:
+      slow, level wings, sinking softly. A hard arrival, a mountain or the lake
+      ends the run. A soft landing in a field saves the plane but not the mail.</p>
+    <button id="close-help">CLOSE</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
